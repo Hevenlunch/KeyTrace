@@ -1,0 +1,41 @@
+# KeyTrace · 键迹
+
+Windows 桌面按键统计工具。通过键盘热力图、常用键排行和趋势图，查看自己的按键习惯。
+
+[下载 Windows 便携版](https://github.com/Hevenlunch/KeyTrace/releases/latest/download/KeyTrace.exe) · [所有版本](https://github.com/Hevenlunch/KeyTrace/releases)
+
+![98 配列界面，使用模拟数据](preview.png)
+
+## 使用
+
+在 Windows 10/11 上运行 KeyTrace.exe 即开始统计。最小化后继续在托盘运行，点击托盘图标恢复。可以随时暂停，关闭窗口保存并退出。默认不开机自启。
+
+- 点击本次、日、周、月、年查看统计。周一为一周起点，日均按有记录的天数计算。
+- 在热力图右上角选择 104、87、84、68、61 键或两种 98 配列。悬停查看次数和占比，切换配列不会改变累计值。
+- CSV 导出当前范围的非零键位计数。组合键分别计数，长按通常只计一次。按键数不等于输入字数。
+
+## 数据与限制
+
+使用 Windows Raw Input。运行时会统计其他应用中的按键，包括密码框，敏感输入前可暂停。只在本机保存每日各键位合计与配列选择，不保存输入顺序、逐键时间、窗口标题或文本，无联网功能。请妥善保管统计和导出文件。
+
+数据位于 %LOCALAPPDATA%\KeyTraceCN\daily.csv，上一版备份为 daily.csv.bak。数据变化时约每 30 秒保存一次，暂停和退出时也会保存。
+
+Fn 可能仅由固件处理。F1 仅收到松开事件时会补计一次，若按下和松开均未送达则无法统计。Snipaste 兼容性尚未实机确认。
+
+## 从源码构建
+
+在安装了 .NET Framework 4.8 的 Windows 上，在项目目录运行 PowerShell 命令。
+
+~~~powershell
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /win32icon:keyboard.ico /out:KeyTrace.exe KeyTrace.cs
+Start-Process .\KeyTrace.exe -ArgumentList '--test' -Wait
+Get-Content test-result.txt
+~~~
+
+测试使用模拟数据，会在程序目录生成预览、图标与测试结果。
+
+## 参考项目
+
+[KuroCat](https://github.com/qianyiai/KuroCat) · [keyboard-stats](https://github.com/Raffy23/keyboard-stats) · [TypeHeat](https://github.com/LittleBabyQ/TypeHeat)
+
+[MIT License](LICENSE)
