@@ -4,3 +4,4 @@
 /test-error.txt
 /*.test*
 /*.csv*
+/build/

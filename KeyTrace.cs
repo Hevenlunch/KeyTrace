@@ -110,6 +110,29 @@ class KeyForm:Form {
  void pause(){
   paused=!paused;b.held.RemoveWhere(id=>id.Item2!=112);toggle.Text=paused?"继续统计":"暂停统计";flush();Invalidate();
  }
+ string startupLink;
+ bool autoStart;
+ static void changeStartup(string file,bool enable){
+  if(!enable){File.Delete(file);return;}
+  if(File.Exists(file))throw new IOException("启动快捷方式已存在，请重新打开窗口。");
+  dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+  try{
+   dynamic link=shell.CreateShortcut(file);
+   try{
+    link.TargetPath=Application.ExecutablePath;
+    link.WorkingDirectory=Application.StartupPath;
+    link.Description="键迹 KeyTrace";
+    link.Save();
+   }finally{Marshal.FinalReleaseComObject(link);}
+  }finally{Marshal.FinalReleaseComObject(shell);}
+  if(!File.Exists(file))throw new IOException("未能创建启动快捷方式。");
+ }
+ void toggleStartup(){
+  if(preview)return;
+  try{changeStartup(startupLink,!autoStart);}
+  catch(Exception ex){MessageBox.Show("无法更改开机自启。"+ex.Message,"键迹");}
+  autoStart=File.Exists(startupLink);Invalidate();
+ }
  bool exiting;
  void reveal(){Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();Invalidate();}
  public KeyForm(Book data,bool demo){
@@ -120,6 +143,10 @@ class KeyForm:Form {
   ClientSize=new Size((int)(1080*s),(int)(760*s));MinimumSize=new Size(760,550);
   ResizeRedraw=true;setTheme(readTheme(),false);
   if(demo)return;
+  var folder=Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+  if(!string.IsNullOrEmpty(folder))startupLink=Path.Combine(folder,"KeyTraceCN.lnk");
+  autoStart=File.Exists(startupLink);
+  Activated+=delegate{autoStart=File.Exists(startupLink);Invalidate();};
   Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
   if(!RegisterRawInputDevices(new[]{new Device{page=1,usage=6,flags=0x2100,window=Handle}},1,Marshal.SizeOf(typeof(Device))))throw new Exception("无法注册键盘设备，统计未启动。");
   var menu=new ContextMenuStrip();
@@ -305,6 +332,12 @@ class KeyForm:Form {
    label(modes[i],x,23,72,36,15,active?deep:muted,active,1);
    clicks[new RectangleF(x,23,72,36)]=delegate{period=j;anchor=DateTime.Today;};
   }
+  label("开机自启",731,24,64,34,13,muted,true,1);
+  box(797,31,36,20,autoStart?blue:0x74777C,10);
+  box(autoStart?815:799,33,16,16,white,8);
+  var startupHit=new RectangleF(731,23,104,36);
+  clicks[startupHit]=toggleStartup;
+  tips[startupHit]=autoStart?"已开启 · 点击取消登录时启动":"已关闭 · 点击在登录 Windows 时启动键迹";
   button("导出 CSV",840,24,100,export);
   button(paused?"继续统计":"暂停统计",948,24,106,pause,true);
   string title=period==0?"本次启动以来":period==1?from.ToString("yyyy 年 M 月 d 日"):period==2?from.ToString("yyyy.MM.dd")+" – "+end.AddDays(-1).ToString("MM.dd"):period==3?from.ToString("yyyy 年 M 月"):from.ToString("yyyy 年");
@@ -456,9 +489,19 @@ class KeyForm:Form {
     window.reveal();check(window.Visible);
     window.Close();window.exiting=true;window.Close();check(window.IsDisposed);
    }
+   string testLink=b.path+".lnk";
+   check(!File.Exists(testLink));
+   try{
+    changeStartup(testLink,true);
+    dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+    dynamic link=shell.CreateShortcut(testLink);
+    check(string.Equals((string)link.TargetPath,Application.ExecutablePath,StringComparison.OrdinalIgnoreCase));
+    Marshal.FinalReleaseComObject(link);Marshal.FinalReleaseComObject(shell);
+   }finally{changeStartup(testLink,false);}
+   check(!File.Exists(testLink));
    GC.Collect();GC.WaitForPendingFinalizers();
    using(var proc=System.Diagnostics.Process.GetCurrentProcess()){
-    File.WriteAllText(Path.Combine(dir,"test-result.txt"),"PASS. Simulated data, 7 layouts, 5 themes, close/tray exit/shutdown. Working set bytes: "+proc.WorkingSet64+" Private bytes: "+proc.PrivateMemorySize64);
+    File.WriteAllText(Path.Combine(dir,"test-result.txt"),"PASS. Simulated data, 7 layouts, 5 themes, close/tray exit/shutdown, isolated startup shortcut. Working set bytes: "+proc.WorkingSet64+" Private bytes: "+proc.PrivateMemorySize64);
    }
   }
  }
