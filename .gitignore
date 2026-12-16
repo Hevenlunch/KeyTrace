@@ -1,0 +1,6 @@
+/preview[0-9].png
+/theme[0-9].png
+/test-result.txt
+/test-error.txt
+/*.test*
+/*.csv*
