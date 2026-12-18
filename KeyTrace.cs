@@ -8,7 +8,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.1.0")]
 class Book {
  public SortedDictionary<DateTime,long[]> days=new SortedDictionary<DateTime,long[]>();
  public long[] run=new long[256];
@@ -259,9 +259,10 @@ class KeyForm:Form {
   new[]{0xB11665,0xFFD8E8,0x790041,0xFFF7FB, 0xF8EEF4,0xFFD9E7,0xFFAFD1,0xF988B7,0xCF397B,0xAA145F,0x800040, 0xFFD8E8,0xF1E0FF,0xFFE4D9,0xF9DCEF},
   new[]{0x087647,0xBDF0D1,0x00522F,0xF5FBF7, 0xEBF4EF,0xCEF2DD,0x99DEB7,0x62C995,0x188558,0x086A43,0x004D30, 0xC4EED0,0xC7F0EB,0xE7F2C8,0xD9EEE2},
   new[]{0x7042BD,0xE9DDFF,0x49218A,0xFBF8FF, 0xF2EFF9,0xE9DDFF,0xD1BAFF,0xB39AEE,0x895ACD,0x6839AF,0x48217D, 0xE9DDFF,0xDFE4FF,0xF7DBF2,0xE8E0F5},
-  new[]{0x886300,0xF1EB93,0x503900,0xFFFDF1, 0xF6F3DF,0xFAF5BD,0xF1EB93,0xEAC950,0x947000,0x785300,0x573900, 0xF1EB93,0xFAE5AE,0xF6F1BF,0xF9DFBD}
+  new[]{0xFFCF38,0xF1EB93,0x272A33,0xFCFCF7, 0xF2F4F6,0xFFFBD8,0xFFF5A3,0xFFEC70,0xFFDF44,0xFFCC32,0xFFB443, 0xF1EB93,0xDDF4EA,0xFFF2BC,0xFFE3D9}
  };
- int theme,blue,tint,deep;
+ const int yellowTheme=5;
+ int theme,accent,tint,deep,onAccent;
  int[] scale,cards;
  string themeFile{get{return b.path+".theme";}}
  int readTheme(){
@@ -272,7 +273,7 @@ class KeyForm:Form {
  }
  void setTheme(int index,bool save){
   theme=index;var p=palettes[index];
-  blue=p[0];tint=p[1];deep=p[2];BackColor=color(p[3]);
+  onAccent=index==yellowTheme?ink:white;accent=p[0];tint=p[1];deep=p[2];BackColor=color(p[3]);
   scale=p.Skip(4).Take(7).ToArray();cards=p.Skip(11).ToArray();
   if(save){
    try{Directory.CreateDirectory(Path.GetDirectoryName(themeFile));File.WriteAllText(themeFile,index.ToString());}
@@ -292,7 +293,7 @@ class KeyForm:Form {
   if(k>=96&&k<=111||k==232)t=t.Replace("Num ","");
   if(k>=160&&k<=165||k==91||k==92)t=t.Substring(2);
   if(k==232)t="Ent";
-  label(t,x,y,w,h,Math.Min(14,Math.Max(10,w/(t.Length*.68f+1))),level>=4?white:ink,true,1);
+  label(t,x,y,w,h,Math.Min(14,Math.Max(10,w/(t.Length*.68f+1))),level>=4?onAccent:ink,true,1);
   tips[new RectangleF(x,y,w,h)]=k==-1?"Fn · 键盘内部功能键，不单独统计":name(k)+"    "+n.ToString("N0")+" 次    "+(total==0?0:n*100.0/total).ToString("0.0")+"%";
  }
  void row(float y,float x,params int[] keys){foreach(int k in keys)key(k,x++,y);}
@@ -340,9 +341,9 @@ class KeyForm:Form {
   peak=counts.Max();total=counts.Sum();
   var ranked=Enumerable.Range(1,255).Where(k=>counts[k]>0).OrderByDescending(k=>counts[k]).ToArray();
   int days=b.days.Count(d=>d.Key>=from&&d.Key<end);
-  box(30,23,44,36,blue,11);
-  for(int i=0;i<5;i++)for(int j=0;j<2;j++)box(36+i*6.7f,31+j*6.7f,5,5,white,1);
-  box(42,46,20,4,white,2);
+  box(30,23,44,36,accent,11);
+  for(int i=0;i<5;i++)for(int j=0;j<2;j++)box(36+i*6.7f,31+j*6.7f,5,5,onAccent,1);
+  box(42,46,20,4,onAccent,2);
   label("键迹",85,15,100,50,25,ink,true);
   box(175,27,9,9,failed?0xB3261E:paused?0xF9AB00:0x188038,5);
   label(preview?"示例数据":failed?"保存失败":paused?"已暂停":"统计中",189,19,100,24,13,muted);
@@ -355,8 +356,8 @@ class KeyForm:Form {
    clicks[new RectangleF(x,23,72,36)]=delegate{period=j;anchor=DateTime.Today;};
   }
   label("开机自启",731,24,64,34,13,muted,true,1);
-  box(797,31,36,20,autoStart?blue:0x74777C,10);
-  box(autoStart?815:799,33,16,16,white,8);
+  box(797,31,36,20,autoStart?accent:0x74777C,10);
+  box(autoStart?815:799,33,16,16,autoStart?onAccent:white,8);
   var startupHit=new RectangleF(731,23,104,36);
   clicks[startupHit]=toggleStartup;
   tips[startupHit]=autoStart?"已开启 · 点击取消登录时启动":"已关闭 · 点击在登录 Windows 时启动键迹";
@@ -372,8 +373,8 @@ class KeyForm:Form {
   label("配色",496,80,45,36,14,muted);
   for(int i=0;i<themes.Length;i++){
    int x=542+i*34,j=i;
-   if(theme==i){box(x,83,30,30,blue,15);box(x+2,85,26,26,white,13);}
-   box(x+5,88,20,20,i==5?palettes[i][1]:palettes[i][0],10);
+   if(theme==i){box(x,83,30,30,theme==yellowTheme?deep:accent,15);box(x+2,85,26,26,white,13);}
+   box(x+5,88,20,20,i==yellowTheme?palettes[i][1]:palettes[i][0],10);
    var hit=new RectangleF(x-1,82,32,32);
    clicks[hit]=delegate{setTheme(j,true);};tips[hit]=themes[i];
   }
@@ -412,7 +413,7 @@ class KeyForm:Form {
   label(max==0?"暂无记录":"峰值  "+max.ToString("N0")+" 次",352,587,282,30,13,muted,false,2);
   for(int i=0;i<bins;i++){
    float step=590f/bins,x=46+i*step,bw=Math.Min(40,step*.68f),bh=max==0?0:series[i]*70f/max;
-   box(x+(step-bw)/2,698-Math.Max(3,bh),bw,Math.Max(3,bh),series[i]==0?light:series[i]==max?blue:scale[2],7);
+   box(x+(step-bw)/2,698-Math.Max(3,bh),bw,Math.Max(3,bh),series[i]==0?light:series[i]==max?accent:scale[2],7);
    if(bins<13||i%5==0)label(dates[i].ToString(period==4?"M月":bins>12?"%d":"M/d"),x-5,701,step+10,25,12,muted,false,1);
    tips[new RectangleF(x,625,step,98)]=dates[i].ToString(period==4?"yyyy-MM":"yyyy-MM-dd")+"   "+series[i].ToString("N0")+" 次";
   }
@@ -420,7 +421,7 @@ class KeyForm:Form {
   for(int i=0;i<Math.Min(5,ranked.Length);i++){
    int k=ranked[i],y=618+i*22;
    label(name(k),694,y,100,22,13,ink,true);
-   box(800,y+7,142,8,light,4);box(800,y+7,Math.Max(5,142f*counts[k]/peak),8,blue,4);
+   box(800,y+7,142,8,light,4);box(800,y+7,Math.Max(5,142f*counts[k]/peak),8,accent,4);
    label(counts[k].ToString("N0"),944,y,88,22,13,muted,false,2);
   }
  }
@@ -496,7 +497,7 @@ class KeyForm:Form {
     using(var g=Graphics.FromImage(bmp)){g.Clear(form.BackColor);form.render(g,1080,760);}
     bmp.Save(Path.Combine(dir,"theme"+i+".png"));
    }
-   check(form.tint==0xF1EB93);
+   check(form.tint==0xF1EB93&&form.onAccent==ink);
    using(var reopened=new KeyForm(b,true))check(reopened.theme==5);
    File.Delete(form.themeFile);
    var close=new FormClosingEventArgs(CloseReason.UserClosing,false);
