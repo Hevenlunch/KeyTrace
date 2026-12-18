@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -8,7 +8,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
 class Book {
  public SortedDictionary<DateTime,long[]> days=new SortedDictionary<DateTime,long[]>();
  public long[] run=new long[256];
@@ -135,12 +135,32 @@ class KeyForm:Form {
  }
  bool exiting;
  void reveal(){Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();Invalidate();}
+ string sizeFile{get{return b.path+".size";}}
+ void restoreSize(Rectangle area){
+  try{
+   if(!File.Exists(sizeFile))return;
+   var parts=File.ReadAllText(sizeFile).Split(',');
+   int w,h;
+   if(parts.Length==2&&int.TryParse(parts[0],out w)&&int.TryParse(parts[1],out h)
+      &&w>=MinimumSize.Width&&h>=MinimumSize.Height)
+    Size=new Size(Math.Min(w,area.Width),Math.Min(h,area.Height));
+  }catch(IOException){}catch(UnauthorizedAccessException){}
+ }
+ void saveSize(){
+  if(WindowState!=FormWindowState.Normal||Width<MinimumSize.Width||Height<MinimumSize.Height)return;
+  try{
+   Directory.CreateDirectory(Path.GetDirectoryName(sizeFile));
+   File.WriteAllText(sizeFile,Width+","+Height);
+  }catch(IOException){}catch(UnauthorizedAccessException){}
+ }
  public KeyForm(Book data,bool demo){
   b=data;preview=demo;Text="键迹  ·  按键统计";DoubleBuffered=true;
   StartPosition=FormStartPosition.CenterScreen;
   var area=Screen.PrimaryScreen.WorkingArea;
   float s=Math.Min(1.25f,Math.Min((area.Width-32)/1080f,(area.Height-56)/760f));
   ClientSize=new Size((int)(1080*s),(int)(760*s));MinimumSize=new Size(760,550);
+  restoreSize(area);
+  ResizeEnd+=delegate{saveSize();};
   ResizeRedraw=true;setTheme(readTheme(),false);
   if(demo)return;
   var folder=Environment.GetFolderPath(Environment.SpecialFolder.Startup);
@@ -165,6 +185,7 @@ class KeyForm:Form {
  }
  protected override void OnFormClosing(FormClosingEventArgs e){
   flush();
+  saveSize();
   if(!exiting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();base.OnFormClosing(e);return;}
   if(failed&&e.CloseReason==CloseReason.UserClosing&&MessageBox.Show("保存失败，退出会丢失尚未保存的统计。仍然退出？","键迹",MessageBoxButtons.YesNo)!=DialogResult.Yes)e.Cancel=true;
   base.OnFormClosing(e);
@@ -230,14 +251,15 @@ class KeyForm:Form {
  long[] counts;
  long peak,total;
  float unit,origin,top,rh;
- static readonly string[] themes={"蓝色","红色","粉色","绿色","紫色"};
+ static readonly string[] themes={"蓝色","红色","粉色","绿色","紫色","鹅黄色"};
  // Accent, selection, text, background, seven heat levels, four summary cards.
  static readonly int[][] palettes={
   new[]{0x0B57D0,0xC2E7FF,0x004A77,0xF8FAFD, 0xEEF2F8,0xD3E3FD,0xA8C7FA,0x7CACF8,0x4285F4,0x1967D2,0x0842A0, 0xD3E3FD,0xC4EED0,0xFFEFC3,0xFCE2E1},
   new[]{0xBB261C,0xFFDAD5,0x820D07,0xFFF8F7, 0xF8EEEE,0xFFDDD9,0xFFB4AB,0xFF897D,0xD53B32,0xB3261E,0x880E08, 0xFFDAD5,0xFFE4D3,0xFFECCC,0xF7DFE3},
   new[]{0xB11665,0xFFD8E8,0x790041,0xFFF7FB, 0xF8EEF4,0xFFD9E7,0xFFAFD1,0xF988B7,0xCF397B,0xAA145F,0x800040, 0xFFD8E8,0xF1E0FF,0xFFE4D9,0xF9DCEF},
   new[]{0x087647,0xBDF0D1,0x00522F,0xF5FBF7, 0xEBF4EF,0xCEF2DD,0x99DEB7,0x62C995,0x188558,0x086A43,0x004D30, 0xC4EED0,0xC7F0EB,0xE7F2C8,0xD9EEE2},
-  new[]{0x7042BD,0xE9DDFF,0x49218A,0xFBF8FF, 0xF2EFF9,0xE9DDFF,0xD1BAFF,0xB39AEE,0x895ACD,0x6839AF,0x48217D, 0xE9DDFF,0xDFE4FF,0xF7DBF2,0xE8E0F5}
+  new[]{0x7042BD,0xE9DDFF,0x49218A,0xFBF8FF, 0xF2EFF9,0xE9DDFF,0xD1BAFF,0xB39AEE,0x895ACD,0x6839AF,0x48217D, 0xE9DDFF,0xDFE4FF,0xF7DBF2,0xE8E0F5},
+  new[]{0x886300,0xF1EB93,0x503900,0xFFFDF1, 0xF6F3DF,0xFAF5BD,0xF1EB93,0xEAC950,0x947000,0x785300,0x573900, 0xF1EB93,0xFAE5AE,0xF6F1BF,0xF9DFBD}
  };
  int theme,blue,tint,deep;
  int[] scale,cards;
@@ -351,11 +373,11 @@ class KeyForm:Form {
   for(int i=0;i<themes.Length;i++){
    int x=542+i*34,j=i;
    if(theme==i){box(x,83,30,30,blue,15);box(x+2,85,26,26,white,13);}
-   box(x+5,88,20,20,palettes[i][0],10);
+   box(x+5,88,20,20,i==5?palettes[i][1]:palettes[i][0],10);
    var hit=new RectangleF(x-1,82,32,32);
    clicks[hit]=delegate{setTheme(j,true);};tips[hit]=themes[i];
   }
-  label("− 到任务栏    × 到托盘    右键托盘图标退出",720,80,334,36,14,muted,false,2);
+  label("− 到任务栏    × 到托盘    右键托盘图标退出",750,80,304,36,14,muted,false,2);
   string[] titles={"按键总数",period==0?"使用键位":"日均按键",period==0?"最常用键占比":"有记录的天数","最常用键"};
   string[] values={total.ToString("N0"),period==0?ranked.Length.ToString():days==0?"—":((double)total/days).ToString("N0"),period==0?(total==0?"—":(peak*100.0/total).ToString("0.0")+"%"):days.ToString(),peak==0?"—":name(ranked[0])};
   for(int i=0;i<4;i++){
@@ -474,6 +496,8 @@ class KeyForm:Form {
     using(var g=Graphics.FromImage(bmp)){g.Clear(form.BackColor);form.render(g,1080,760);}
     bmp.Save(Path.Combine(dir,"theme"+i+".png"));
    }
+   check(form.tint==0xF1EB93);
+   using(var reopened=new KeyForm(b,true))check(reopened.theme==5);
    File.Delete(form.themeFile);
    var close=new FormClosingEventArgs(CloseReason.UserClosing,false);
    form.OnFormClosing(close);check(close.Cancel);
@@ -481,14 +505,26 @@ class KeyForm:Form {
    form.OnFormClosing(shutdown);check(!shutdown.Cancel);
    form.exiting=true;close.Cancel=false;form.OnFormClosing(close);check(!close.Cancel);
    using(var window=new KeyForm(b,true)){
-    window.Opacity=0;window.Show();window.WindowState=FormWindowState.Minimized;
+    window.Opacity=0;window.Show();
+    window.Size=new Size(780,560);window.OnResizeEnd(EventArgs.Empty);
+    using(var reopened=new KeyForm(b,true))check(reopened.Size==window.Size);
+    window.WindowState=FormWindowState.Minimized;
     Application.DoEvents();
     check(window.Visible&&window.ShowInTaskbar&&window.WindowState==FormWindowState.Minimized);
-    window.WindowState=FormWindowState.Normal;window.Close();
+    window.saveSize();check(File.ReadAllText(window.sizeFile)=="780,560");
+    window.WindowState=FormWindowState.Normal;window.Size=new Size(770,555);window.Close();
     check(!window.Visible&&!window.IsDisposed);
     window.reveal();check(window.Visible);
     window.Close();window.exiting=true;window.Close();check(window.IsDisposed);
    }
+   using(var reopened=new KeyForm(b,true)){
+    check(reopened.Size==new Size(770,555));
+    File.WriteAllText(form.sizeFile,"9999,9999");
+    reopened.restoreSize(new Rectangle(0,0,900,650));check(reopened.Size==new Size(900,650));
+    File.WriteAllText(form.sizeFile,"invalid");
+    reopened.restoreSize(Screen.PrimaryScreen.WorkingArea);check(reopened.Size==new Size(900,650));
+   }
+   File.Delete(form.sizeFile);
    string testLink=b.path+".lnk";
    check(!File.Exists(testLink));
    try{
@@ -501,7 +537,7 @@ class KeyForm:Form {
    check(!File.Exists(testLink));
    GC.Collect();GC.WaitForPendingFinalizers();
    using(var proc=System.Diagnostics.Process.GetCurrentProcess()){
-    File.WriteAllText(Path.Combine(dir,"test-result.txt"),"PASS. Simulated data, 7 layouts, 5 themes, close/tray exit/shutdown, isolated startup shortcut. Working set bytes: "+proc.WorkingSet64+" Private bytes: "+proc.PrivateMemorySize64);
+    File.WriteAllText(Path.Combine(dir,"test-result.txt"),"PASS. Simulated data, 7 layouts, 6 themes, window size restore, close/tray exit/shutdown, isolated startup shortcut. Working set bytes: "+proc.WorkingSet64+" Private bytes: "+proc.PrivateMemorySize64);
    }
   }
  }
