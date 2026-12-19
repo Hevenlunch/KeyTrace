@@ -8,7 +8,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.2.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.2.0")]
 class Book {
  public SortedDictionary<DateTime,long[]> days=new SortedDictionary<DateTime,long[]>();
  public long[] run=new long[256];
@@ -46,6 +46,9 @@ class Book {
   if(up){if(held.Remove(id)||k!=112)return;}
   else if(!held.Add(id))return;
   if(k==19||k==44)held.Remove(id);
+  count(k,date);
+ }
+ public void count(int k,DateTime date){
   date=date.Date;
   if(!days.ContainsKey(date))days.Add(date,new long[256]);
   days[date][k]++;run[k]++;dirty=true;
@@ -55,6 +58,72 @@ class Book {
   foreach(var d in days)if(d.Key>=from&&d.Key<to)
    for(int i=0;i<256;i++)a[i]+=d.Value[i];
   return a;
+ }
+}
+// Raw Input stays authoritative. A sampled press can be handed off to a
+// physical device without counting it twice. Only totals go into Book.
+sealed class InputCounter {
+ readonly Book book;
+ readonly bool[] sampled=new bool[256], confirmed=new bool[256], maybeUp=new bool[256];
+ readonly int[] devices=new int[256];
+ public long added{get;private set;}
+ public int pending{get;private set;}
+ public InputCounter(Book data){book=data;}
+ // Omit ambiguous virtual keys, e.g. main vs keypad Enter, NumLock-dependent
+ // keypad/navigation keys, generic Shift/Ctrl/Alt and the F1 release special case.
+ public static readonly int[] keys=Enumerable.Range(1,254).Where(k=>
+  k==8||k==9||k==20||k==27||k==32||k>=48&&k<=57||k>=65&&k<=93||
+  k>=113&&k<=123||k>=160&&k<=165||k>=186&&k<=192||k>=219&&k<=222).ToArray();
+ public bool held(int k){return sampled[k]||devices[k]>0;}
+ void clear(int k){
+  if(confirmed[k])pending--;
+  confirmed[k]=sampled[k]=maybeUp[k]=false;
+ }
+ public void reset(){
+  book.held.RemoveWhere(p=>p.Item2!=112);
+  Array.Clear(devices,0,devices.Length);
+  foreach(int k in keys)clear(k);
+ }
+ public void unplug(IntPtr dev){
+  book.held.RemoveWhere(p=>{
+   if(p.Item1!=dev)return false;
+   int k=p.Item2;
+   if(devices[k]>0&&--devices[k]==0)clear(k);
+   return true;
+  });
+ }
+ public void raw(IntPtr dev,int k,bool up,DateTime day){
+  if(Array.BinarySearch(keys,k)<0){book.press(dev,k,up,day);return;}
+  var id=Tuple.Create(dev,k);
+  if(up){
+   if(book.held.Remove(id))devices[k]--;
+   if(devices[k]==0)clear(k);
+  }else if(book.held.Add(id)){
+   devices[k]++;
+   if(!sampled[k])book.count(k,day);
+   sampled[k]=false;
+  }
+ }
+ public bool sample(int k,bool down,bool allowNew,DateTime day,bool altDown=false){
+  if(down){
+   bool fresh=!held(k);
+   if(fresh&&!allowNew&&!(k==9&&altDown))return false;
+   if(fresh){book.count(k,day);sampled[k]=true;added++;}
+   if(!confirmed[k]){confirmed[k]=true;pending++;}
+   maybeUp[k]=false;
+   return fresh;
+  }
+  // Zero may also mean unavailable. Only infer a missing release after a
+  // positive sample and two consecutive up samples for a raw press.
+  // With Alt positively down, a single Tab-up sample can be the entire
+  // gap between two taps, even when the first tap ended before polling.
+  bool tabUp=k==9&&altDown&&held(k);
+  if(confirmed[k]||tabUp){
+   if(!tabUp&&!sampled[k]&&!maybeUp[k]){maybeUp[k]=true;return false;}
+   if(devices[k]>0){book.held.RemoveWhere(id=>id.Item2==k);devices[k]=0;}
+   clear(k);
+  }
+  return false;
  }
 }
 class KeyForm:Form {
@@ -74,6 +143,7 @@ class KeyForm:Form {
  ToolStripMenuItem toggle;
  static int normalize(int k,int scan,int flags){
   bool e=(flags&2)!=0;
+  if(scan==15&&(flags&6)==0&&k==0)return 9;
   if(scan==59&&(flags&6)==0&&k==0)return 112;
   if(k==16)return scan==54?161:160;
   if(k==17)return e?163:162;
@@ -83,20 +153,106 @@ class KeyForm:Form {
    return new int[]{103,104,105,109,100,101,102,107,97,98,99,96,110}[scan-71];
   return k;
  }
+ [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window,out Rect rect);
+ [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window,ref Point point);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window,StringBuilder name,int length);
+ [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+ [StructLayout(LayoutKind.Sequential)] struct Rect {public int left,top,right,bottom;}
+ readonly Timer inputTimer=new Timer();
+ readonly InputCounter input;
+ ToolStripMenuItem inputInfo;
+ // In-memory totals only. Count notifications separately from actual presses.
+ long fullPolls,fullPackets,fullAdded,fullCount,screenStartCount;
+ string fullSummary(){
+  if(fullPolls==0&&fullPackets==0)return "尚未检测到全屏";
+  return "全屏 · 通知 "+fullPackets+" · 补计 "+fullAdded+" · 共计 "+fullCount+" 次";
+ }
+ void updateScreen(){
+  bool active=checkFullScreen();
+  if(active!=fullScreen){fullScreen=active;screenStartCount=fullCount;refresh=true;}
+ }
+ void acceptRaw(IntPtr device,int code,bool released,DateTime day){
+  long before=b.run[code];
+  input.raw(device,code,released,day);
+  if(fullScreen)fullCount+=b.run[code]-before;
+  refresh=true;
+ }
+ void acceptState(int k,bool down,DateTime day,bool altDown=false){
+  if(!input.sample(k,down,fullScreen||forceCompatibility,day,altDown))return;
+  if(fullScreen){fullAdded++;fullCount++;}
+  refresh=true;
+ }
+ bool fullScreen,forceCompatibility;
+ IntPtr lastWindow;
+ int lastCheck;
+ static bool covers(Rectangle client,Rectangle screen){
+  return client.Width>0&&client.Height>0&&client.Contains(screen);
+ }
+ bool checkFullScreen(){
+  var window=GetForegroundWindow();
+  if(window==IntPtr.Zero||window==Handle){lastWindow=IntPtr.Zero;return false;}
+  int now=Environment.TickCount;
+  if(window==lastWindow&&unchecked((uint)(now-lastCheck))<200)return fullScreen;
+  lastWindow=window;lastCheck=now;
+  return isFullScreenWindow(window);
+ }
+ static bool isFullScreenWindow(IntPtr window){
+  Rect r;var origin=Point.Empty;
+  if(!GetClientRect(window,out r)||!ClientToScreen(window,ref origin))return false;
+  if(!covers(new Rectangle(origin.X,origin.Y,r.right,r.bottom),Screen.FromHandle(window).Bounds))return false;
+  var name=new StringBuilder(128);
+  return GetClassName(window,name,name.Capacity)>0&&name.ToString()!="Progman"&&name.ToString()!="WorkerW";
+ }
+ void pollInput(){
+  if(paused||preview)return;
+  updateScreen();
+  if(fullScreen)fullPolls++;
+  pollKeys(keyDown,DateTime.Today);
+ }
+ static readonly Func<int,bool> keyDown=k=>GetAsyncKeyState(k)<0;
+ void pollKeys(Func<int,bool> down,DateTime day){
+  bool allowNew=fullScreen||forceCompatibility;
+  // Keep checking Tab between presses even when the switcher receives
+  // subsequent key messages. VK_MENU covers both left and right Alt.
+  bool altDown=down(18);
+
+  foreach(int k in InputCounter.keys){
+   if(!allowNew&&!(altDown&&k==9)&&!input.held(k))continue;
+   acceptState(k,down(k),day,altDown);
+  }
+  inputTimer.Interval=allowNew||altDown||input.pending>0?15:150;
+ }
+ void bindInput(){
+  HandleCreated+=delegate{input.reset();registerInput();};
+  if(IsHandleCreated)registerInput();
+ }
+ void registerInput(){
+  if(!RegisterRawInputDevices(new[]{new Device{page=1,usage=6,flags=0x2100,window=Handle}},1,Marshal.SizeOf(typeof(Device))))
+   throw new Exception("无法注册键盘设备，统计未启动。");
+ }
  protected override void WndProc(ref Message m){
-  if(m.Msg==0xfe&&b!=null){var removed=m.LParam;b.held.RemoveWhere(p=>p.Item1==removed);}
+  if(m.Msg==0xfe&&input!=null&&m.WParam.ToInt64()==2)input.unplug(m.LParam);
   if(m.Msg==0xff&&!preview&&b!=null){
+   if(!paused){updateScreen();if(fullScreen)fullPackets++;}
    Packet r;uint n=(uint)Marshal.SizeOf(typeof(Packet));
    if(GetRawInputData(m.LParam,0x10000003,out r,ref n,(uint)(8+2*IntPtr.Size))==(uint)Marshal.SizeOf(typeof(Packet))&&r.type==1&&r.key!=255&&r.scan!=255){
     int code=normalize(r.key,r.scan,r.flags);
+    if(code<=0||code>=255){base.WndProc(ref m);return;}
     bool released=(r.flags&1)!=0;
     if(paused){
      if(code==112){
       var id=Tuple.Create(r.device,112);
       if(released)b.held.Remove(id);else b.held.Add(id);
      }
-    }else b.press(r.device,code,released,DateTime.Today);
-    if(!paused)refresh=true;
+    }else{
+     acceptRaw(r.device,code,released,DateTime.Today);
+     if(!released&&Array.BinarySearch(InputCounter.keys,code)>=0){
+      input.sample(code,GetAsyncKeyState(code)<0,false,DateTime.Today);
+      inputTimer.Interval=15;
+     }
+    }
+
    }
   }
   if(m.Msg==0x11&&b!=null)flush();
@@ -108,7 +264,9 @@ class KeyForm:Form {
   catch{if(!failed&&tray!=null)tray.ShowBalloonTip(5000,"键迹","写入失败，数据暂存在内存，请检查磁盘权限。",ToolTipIcon.Warning);failed=true;refresh=true;}
  }
  void pause(){
-  paused=!paused;b.held.RemoveWhere(id=>id.Item2!=112);toggle.Text=paused?"继续统计":"暂停统计";flush();Invalidate();
+  paused=!paused;input.reset();refresh=true;
+  if(paused)inputTimer.Stop();else inputTimer.Start();
+  toggle.Text=paused?"继续统计":"暂停统计";flush();Invalidate();
  }
  string startupLink;
  bool autoStart;
@@ -154,7 +312,7 @@ class KeyForm:Form {
   }catch(IOException){}catch(UnauthorizedAccessException){}
  }
  public KeyForm(Book data,bool demo){
-  b=data;preview=demo;Text="键迹  ·  按键统计";DoubleBuffered=true;
+  b=data;input=new InputCounter(data);preview=demo;Text="键迹  ·  按键统计";DoubleBuffered=true;
   StartPosition=FormStartPosition.CenterScreen;
   var area=Screen.PrimaryScreen.WorkingArea;
   float s=Math.Min(1.25f,Math.Min((area.Width-32)/1080f,(area.Height-56)/760f));
@@ -168,10 +326,22 @@ class KeyForm:Form {
   autoStart=File.Exists(startupLink);
   Activated+=delegate{autoStart=File.Exists(startupLink);Invalidate();};
   Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-  if(!RegisterRawInputDevices(new[]{new Device{page=1,usage=6,flags=0x2100,window=Handle}},1,Marshal.SizeOf(typeof(Device))))throw new Exception("无法注册键盘设备，统计未启动。");
+  bindInput();
+  inputTimer.Interval=150;
+  inputTimer.Tick+=delegate{pollInput();};
+  inputTimer.Start();
   var menu=new ContextMenuStrip();
   menu.Items.Add("打开键迹",null,delegate{reveal();});
   toggle=new ToolStripMenuItem("暂停统计",null,delegate{pause();});menu.Items.Add(toggle);
+  var compatibility=new ToolStripMenuItem("窗口模式也补计"){CheckOnClick=true};
+  compatibility.CheckedChanged+=delegate{forceCompatibility=compatibility.Checked;pollInput();};
+  menu.Items.Add(compatibility);
+  inputInfo=new ToolStripMenuItem(){Enabled=false};menu.Items.Add(inputInfo);
+  var summary=new ToolStripMenuItem{Enabled=false};menu.Items.Add(summary);
+  menu.Opening+=delegate{
+   summary.Text=fullSummary();
+   inputInfo.Text=(paused?"已暂停":forceCompatibility?"全部窗口":"全屏自动")+" · 本次补计 "+input.added+" 次";
+  };
   menu.Items.Add("退出并保存",null,delegate{exiting=true;Close();if(!IsDisposed)exiting=false;});
   tray=new NotifyIcon{Icon=Icon,Visible=true,Text="键迹 · 正在统计",ContextMenuStrip=menu};
   tray.MouseClick+=(o,e)=>{if(e.Button==MouseButtons.Left)reveal();};
@@ -190,7 +360,7 @@ class KeyForm:Form {
   if(failed&&e.CloseReason==CloseReason.UserClosing&&MessageBox.Show("保存失败，退出会丢失尚未保存的统计。仍然退出？","键迹",MessageBoxButtons.YesNo)!=DialogResult.Yes)e.Cancel=true;
   base.OnFormClosing(e);
  }
- protected override void OnFormClosed(FormClosedEventArgs e){timer.Dispose();if(tray!=null)tray.Dispose();base.OnFormClosed(e);}
+ protected override void OnFormClosed(FormClosedEventArgs e){inputTimer.Dispose();timer.Dispose();if(tray!=null)tray.Dispose();base.OnFormClosed(e);}
  static DateTime start(DateTime d,int p){
   if(p==2)return d.AddDays(-((int)d.DayOfWeek+6)%7);
   if(p==3)return new DateTime(d.Year,d.Month,1);
@@ -346,7 +516,7 @@ class KeyForm:Form {
   box(42,46,20,4,onAccent,2);
   label("键迹",85,15,100,50,25,ink,true);
   box(175,27,9,9,failed?0xB3261E:paused?0xF9AB00:0x188038,5);
-  label(preview?"示例数据":failed?"保存失败":paused?"已暂停":"统计中",189,19,100,24,13,muted);
+  label(preview?"示例数据":failed?"保存失败":paused?"已暂停":fullScreen?(fullCount==screenStartCount?"全屏 · 等待输入":"全屏 · 已计 "+(fullCount-screenStartCount)+" 次"):"统计中",189,19,148,24,13,muted);
   label("本次 "+b.run.Sum().ToString("N0")+" 次",173,40,166,22,13,muted);
   box(356,19,368,44,light,22);
   for(int i=0;i<5;i++){
@@ -443,10 +613,110 @@ class KeyForm:Form {
  }
 
  static void check(bool value){if(!value)throw new Exception("test failed");}
+ static void testAltTab(string path,DateTime day){
+  foreach(int alt in new[]{164,165}){
+   var book=new Book(path);
+   var dev=new IntPtr(1);
+   using(var window=new KeyForm(book,true)){
+    bool altDown=true,tabDown=true;
+    Func<int,bool> down=k=>k==18||k==alt?altDown:k==9&&tabDown;
+    window.acceptRaw(dev,alt,false,day);
+    window.acceptRaw(dev,9,false,day);
+    window.pollKeys(down,day);
+    window.acceptRaw(dev,9,true,day);
+    tabDown=false;window.pollKeys(down,day);
+    // First Tab reached Raw Input. The task switcher owns the next four.
+    for(int i=0;i<4;i++){
+     tabDown=true;window.pollKeys(down,day);window.pollKeys(down,day);
+     tabDown=false;window.pollKeys(down,day);
+    }
+    if(book.run[alt]!=1||book.run[9]!=5)throw new Exception("Alt + five taps: Alt="+book.run[alt]+", Tab="+book.run[9]);
+    check(window.input.added==4&&book.run.Sum()==6);
+    // Sample first, then delayed raw down and typematic repeats.
+    tabDown=true;window.pollKeys(down,day);
+    for(int i=0;i<30;i++){
+     window.acceptRaw(dev,9,false,day);window.pollKeys(down,day);
+    }
+    check(book.run[9]==6);
+    // A single observed release separates taps even without a raw up.
+    tabDown=false;window.pollKeys(down,day);
+    tabDown=true;window.pollKeys(down,day);
+    check(book.run[9]==7);
+    tabDown=false;window.acceptRaw(dev,9,true,day);
+    // A very short first press may be over before the first poll.
+    window.acceptRaw(dev,9,false,day);window.pollKeys(down,day);
+    tabDown=true;window.pollKeys(down,day);
+    check(book.run[9]==9);
+    tabDown=false;window.pollKeys(down,day);
+    altDown=false;window.acceptRaw(dev,alt,true,day);
+    tabDown=true;window.pollKeys(down,day);
+    check(book.run[9]==9&&book.run[alt]==1&&window.input.pending==0);
+    window.acceptRaw(dev,9,false,day);window.acceptRaw(dev,9,true,day);
+    check(book.run[9]==10&&book.days[day][9]==10);
+   }
+  }
+ }
+ static void testInput(string path,DateTime day){
+  check(normalize(0,15,0)==9&&normalize(0,15,1)==9&&normalize(0,15,2)==0);
+  testAltTab(path,day);
+  var book=new Book(path);
+  var input=new InputCounter(book);
+  var dev=new IntPtr(1);var second=new IntPtr(2);
+  const int w='W',a='A',shift=160;
+  check(!input.sample(w,true,false,day)&&book.run.Sum()==0);
+  // A missed press followed by delayed raw events, repeats and a chord.
+  check(input.sample(w,true,true,day));
+  input.raw(dev,w,false,day);input.raw(dev,w,false,day);
+  input.sample(w,true,true,day);input.sample(shift,true,true,day);
+  input.sample(w,false,true,day);input.sample(w,true,true,day);
+  check(input.added==2&&book.run[w]==1&&book.run[shift]==1);
+  // Lost release, even after leaving full screen, then a fresh press.
+  input.sample(w,false,false,day);input.sample(w,false,false,day);
+  input.raw(dev,w,false,day.AddDays(1));input.sample(w,true,true,day.AddDays(1));
+  check(book.run[w]==2&&book.days[day.AddDays(1)][w]==1);
+  // Unavailable state must not inflate repeats. Short raw taps still count.
+  input.raw(dev,a,false,day);input.sample(a,false,true,day);input.sample(a,false,true,day);
+  input.raw(dev,a,false,day);input.raw(dev,a,true,day);
+  input.raw(dev,a,false,day);input.raw(dev,a,true,day);
+  check(book.run[a]==2&&input.added==2);
+  input.raw(second,w,false,day);input.unplug(dev);
+  check(input.held(w)&&book.run[w]==3);
+  input.unplug(second);check(!input.held(w));
+  input.reset();check(input.pending==0&&!input.held(shift)&&book.held.Count==0);
+  input.raw(dev,112,true,day);check(book.run[112]==1);
+  for(int i=0;i<50;i++){
+   input.sample(w,true,true,day);input.sample(w,true,true,day);input.sample(w,false,true,day);
+  }
+  check(book.run[w]==53&&input.added==52&&input.pending==0);
+  // Exercise real window geometry and handle recreation without activating a window.
+  using(var window=new KeyForm(book,true)){
+   check(window.fullSummary()=="尚未检测到全屏");
+   window.fullScreen=true;window.fullPolls++;
+   window.acceptState(68,true,day);window.acceptRaw(dev,68,false,day);
+   window.acceptRaw(dev,68,true,day);window.acceptRaw(dev,68,false,day);
+   window.acceptRaw(dev,68,true,day);
+   window.fullScreen=false;window.acceptRaw(dev,68,false,day);window.acceptRaw(dev,68,true,day);
+   check(window.fullAdded==1&&window.fullCount==2&&book.run[68]==3);
+   window.FormBorderStyle=FormBorderStyle.None;
+   window.StartPosition=FormStartPosition.Manual;
+   window.Bounds=Screen.PrimaryScreen.Bounds;
+   window.bindInput();
+   check(isFullScreenWindow(window.Handle));
+   window.input.raw(dev,w,false,day);
+   window.RecreateHandle();
+   check(!window.input.held(w)&&isFullScreenWindow(window.Handle));
+   window.Bounds=Screen.PrimaryScreen.WorkingArea;
+   window.Height-=80;
+   check(!isFullScreenWindow(window.Handle));
+  }
+  var screen=new Rectangle(-1920,0,1920,1080);
+  check(covers(screen,screen)&&!covers(new Rectangle(-1920,0,1920,1040),screen));
+ }
  static void test(){
   string dir=AppDomain.CurrentDomain.BaseDirectory;
   var now=DateTime.Today;
   var b=new Book(Path.Combine(dir,Guid.NewGuid()+".test"));
+  testInput(b.path,now);
   var dev=IntPtr.Zero;
   b.press(dev,65,false,now);b.press(dev,65,false,now);b.press(dev,65,true,now);
   b.press(dev,65,false,now.AddDays(-1));b.press(new IntPtr(2),65,false,now);
@@ -538,7 +808,7 @@ class KeyForm:Form {
    check(!File.Exists(testLink));
    GC.Collect();GC.WaitForPendingFinalizers();
    using(var proc=System.Diagnostics.Process.GetCurrentProcess()){
-    File.WriteAllText(Path.Combine(dir,"test-result.txt"),"PASS. Simulated data, 7 layouts, 6 themes, window size restore, close/tray exit/shutdown, isolated startup shortcut. Working set bytes: "+proc.WorkingSet64+" Private bytes: "+proc.PrivateMemorySize64);
+    File.WriteAllText(Path.Combine(dir,"test-result.txt"),"PASS. Left/right Alt + 5 Tab taps (1/5), held Tab, lost release, duplicate delivery, fullscreen totals, input recovery, deduplication, multi-device, native fullscreen geometry, handle recreation, simulated data, 7 layouts, 6 themes, window size restore, close/tray exit/shutdown, isolated startup shortcut. Working set bytes: "+proc.WorkingSet64+" Private bytes: "+proc.PrivateMemorySize64);
    }
   }
  }
